@@ -1,0 +1,10 @@
+SERI_Test
+SERI_Test.*
+SERI_Train
+SERI_Train.*
+misc_corpus
+missing_hangul
+__pycache__
+*.pt
+*.csv
+*.json
