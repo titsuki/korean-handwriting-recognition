@@ -8,3 +8,17 @@ __pycache__
 *.pt
 *.csv
 *.json
+/artifacts/
+/.venv/
+/reports/
+venv/
+*.pyc
+*.egg-info/
+dist/
+.pytest_cache/
+.DS_Store
+Thumbs.db
+*.tmp
+*.swp
+.vscode/
+.idea/
