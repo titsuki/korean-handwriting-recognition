@@ -1,18 +1,41 @@
-# Korean handwriting recognition and verification
+# Korean Handwriting Recognition and Verification
 
-Submit a cropped image of one handwritten Hangul syllable and an `expected_char` as multipart form data. Choose the endpoint based on the feedback you need.
+**Did you write 가 or 각?** One final consonant makes the difference. Give the API a cropped image of one handwritten syllable and the character you meant to write.
 
-| Endpoint | How it works | Response |
+![With 각 as the target, 가 fails the final consonant check. Adding ㄱ completes 각, and the match score rises above the threshold.](docs/images/hangul-demo.gif)
+
+`/check` shows which part needs work. `/verify` scores how well the whole syllable matches the target. [Try the two demo images](#try-the-demo).
+
+## Model Highlights
+
+- **Multi-task recognition.** MobileNetV3-Small predicts the initial consonant (초성), vowel (중성) and final consonant (종성) from the image alone. Each component has its own classification head and cross-entropy loss.
+- **Contrastive learning.** A triplet loss trains the shared embedding to group examples of the same syllable and separate different syllables.
+- **Target-aware verification.** A second MobileNetV3-Small model combines image features with the target's three components. One model covers all 520 supported syllables.
+
+## Results
+
+| Model | Evaluation | Results |
 | --- | --- | --- |
-| `POST /check` | The original recognizer predicts the initial consonant, vowel and final consonant from the image alone, then compares them with the expected syllable. | `parts`, `correct` |
-| `POST /verify` | A separate model takes both the image and the expected syllable as inputs and scores their match. | `expected_char`, `correct`, `score`, `threshold`, `model_version` |
-| `GET /metadata` | Lists the verification model's supported syllables, input limits, threshold and evaluation status. | Verifier metadata |
+| Original recognizer | Validation after 30 epochs | **98.0% mean component accuracy** (97.5% initial, 97.8% vowel, 98.7% final) |
+| Verifier | Handwritten image and target pairs | 99.21% of matches accepted, 3.05% of near misses and 0.20% of other mismatches falsely accepted |
 
-Existing recognition clients can keep calling `/check` unchanged. Clients using the score-based response from the earlier verification branch should switch to `/verify` with the same fields. The two models make independent decisions.
+The verifier **failed one acceptance check**. It accepted an incorrect target for 1 of 30 fixed handwriting samples.
 
-## Setup
+<details>
+<summary>How the models were evaluated</summary>
 
-The reference environment is Linux x86_64 with Python 3.11 and CPU inference.
+Near misses differ from the correct syllable in one component. The fixed check required each image to pass with its correct target and fail with a similar target. **29 of 30 passed.** Writer independence is unknown. The evaluation did not measure handwriting collected in a live application. Latency is measured separately.
+
+</details>
+
+## Get started
+
+[Try the demo](#try-the-demo) · [Training](#training) · [OpenAPI reference](specs/001-verify-hangul-match/contracts/openapi.yaml)
+
+<details>
+<summary>Install dependencies and run the API</summary>
+
+Run these commands from the repository root. The reference environment uses Python 3.11 on Linux x86_64 with CPU inference.
 
 ```bash
 uv venv --python 3.11 .venv
@@ -21,82 +44,120 @@ uv pip install --python .venv/bin/python -r requirements-lock.txt \
 .venv/bin/python -m pytest -q
 ```
 
-## Run the API
+Supply a checkpoint for each model you want to run. Weights are excluded from Git. If you need to create them, see [Training](#training).
 
-The server loads each checkpoint independently at startup. Use either model or both. An absent or invalid model returns HTTP 503 only on its own endpoints. Neither model substitutes for the other.
-
-| Environment variable | Default file | Used by |
+| Endpoint | Environment variable | Default file |
 | --- | --- | --- |
-| `RECOGNIZER_CHECKPOINT` | `mobilenet_multitask_best.pt` | `/check` |
-| `VERIFIER_CHECKPOINT` | `artifacts/verifier.pt` | `/verify`, `/metadata` |
+| `POST /check` | `RECOGNIZER_CHECKPOINT` | `mobilenet_multitask_best.pt` |
+| `POST /verify` and `GET /metadata` | `VERIFIER_CHECKPOINT` | `artifacts/verifier.pt` |
 
 ```bash
-# Use the default checkpoint paths
-.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000
-
-# Or specify a calibrated verifier alongside the original recognizer
-VERIFIER_CHECKPOINT=reports/final-v1/verifier.pt \
-  .venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000 --workers 1
+.venv/bin/python -m uvicorn app:app --host 127.0.0.1 --port 8000 --workers 1
 ```
 
-### Recognition
+The server loads each model independently at startup. If a checkpoint is missing or invalid, only that model's endpoints return HTTP 503. To use a calibrated verifier from an evaluation run, set `VERIFIER_CHECKPOINT=reports/final-v1/verifier.pt` before starting the server.
+
+</details>
+
+### Try the demo
+
+<details>
+<summary>Submit both images and compare the results</summary>
+
+The animation above shows two separate image submissions. Both use `각` as the target. The first image contains [가](docs/images/ga.png). The second adds the final ㄱ to form [각](docs/images/gak.png).
 
 ```bash
-curl --fail-with-body -F 'file=@sample.png' -F 'expected_char=가' \
-  http://127.0.0.1:8000/check
+for image in ga gak; do
+  for endpoint in check verify; do
+    curl --fail-with-body -F "file=@docs/images/$image.png" -F 'expected_char=각' \
+      "http://127.0.0.1:8000/$endpoint"
+    echo
+  done
+done
 ```
 
-For example, if the recognizer reads `각` instead of `가`, the final consonant differs. An empty `expected_part` means no final consonant was expected.
+| Image | `/check` for ㄱ, ㅏ, ㄱ | `/verify` score | Decision |
+| --- | --- | ---: | --- |
+| 가 | Correct, correct, incorrect | 0.001 | No match |
+| 각 | Correct, correct, correct | > 0.999 | Match |
+
+These results come from the two API endpoints using original pen drawings. For this demo, the three-head recognition baseline from the seed 42 run was exported to the original recognizer's checkpoint format. The verifier used `reports/final-v1/verifier.pt` with a threshold of approximately 0.198. Scores are rounded for display. Your results depend on the weights you load.
+
+</details>
+
+<details>
+<summary>API responses, input limits and error codes</summary>
+
+#### Component feedback
+
+`POST /check` recognizes the handwriting first, then compares the predicted components with `expected_char`. For the first image, the final consonant is missing.
 
 ```json
 {
   "parts": [
     {"name": "초성", "expected_part": "ㄱ", "correct": true},
     {"name": "중성", "expected_part": "ㅏ", "correct": true},
-    {"name": "종성", "expected_part": "", "correct": false}
+    {"name": "종성", "expected_part": "ㄱ", "correct": false}
   ],
   "correct": false
 }
 ```
 
-The recognizer uses the component labels stored in the original checkpoint. The verifier's supported character list and image limits apply only to verification.
+An empty `expected_part` means the target has no final consonant. The recognizer uses the component labels in its checkpoint. It operates independently of the verifier's supported character list and image limits.
 
-### Conditional verification
+#### Whole-syllable verification
+
+`POST /verify` takes the same multipart fields, `file` and `expected_char`. It returns `expected_char`, `correct`, `score`, `threshold` and `model_version`. The model accepts the image when `score >= threshold` using unrounded values. The score measures match strength and has no probability calibration. NFC-equivalent forms such as `가` and `가` produce the same input.
+
+Existing recognition clients can keep using `/check`. Clients using the score-based response from the earlier verification branch should send the same fields to `/verify`.
 
 ```bash
 curl --fail-with-body http://127.0.0.1:8000/metadata
-curl --fail-with-body -F 'file=@sample.png' -F 'expected_char=가' \
-  http://127.0.0.1:8000/verify
 ```
 
-A shared MobileNetV3-small model combines image features with embeddings of the expected character's three components. The decision is `correct == (score >= threshold)`. The score measures match strength and has no probability calibration. NFC-equivalent forms such as `가` and `가` produce the same input.
+Use `/metadata` to check supported syllables, image limits, the threshold and model version. A `ready` model can serve requests. Its `quality_status` can still be `not_evaluated` or `failed`. The `report_id` identifies the evaluation when one is available.
 
-Images must be single-frame PNG or JPEG files no larger than 5 MiB, with each dimension at most 2,048 pixels and at most 4,194,304 pixels in total. The HTTP request body is limited to 6 MiB. Transparency is composited onto white, EXIF orientation is applied, and images are converted to 64×64 grayscale. Corrupt images return 400, exceeded limits return 413, unsupported formats return 415, invalid characters or fields and unsupported syllables return 422, and an unavailable verification model returns 503. Errors contain only `error: {code,message,field}`, keeping them distinct from a completed non-match. See the [public API contract](specs/001-verify-hangul-match/contracts/openapi.yaml).
+The verifier accepts single-frame PNG and JPEG files up to 5 MiB, with a 6 MiB request limit. Each dimension is limited to 2,048 pixels and the image to 4,194,304 pixels. The service applies EXIF orientation, composites transparency onto white and converts the image to 64×64 grayscale.
 
-The `/metadata` field `ready` indicates that the model is loaded and usable. Check `quality_status` (`not_evaluated`, `passed`, or `failed`) and `report_id` for quality acceptance. Latency acceptance is recorded in a separate benchmark report. Training alone does not establish that a model has passed quality acceptance.
+A completed mismatch returns HTTP 200 with `correct: false`. Verification errors contain `error.code`, `error.message` and `error.field`.
 
-The evaluated verifier supports 520 syllables. Final evaluation achieved 99.21% positive acceptance, 3.05% near-character false acceptance, and 0.20% ordinary-negative false acceptance. One of the 30 fixed acceptance images was falsely accepted, so **overall quality acceptance failed**. See the [validation report](specs/001-verify-hangul-match/validation-report.md) for conditions and limitations.
+| HTTP status | Verification error |
+| --- | --- |
+| 400 | Corrupt image or unreadable request |
+| 413 | Request, file or image dimensions exceed a limit |
+| 415 | Unsupported format or multiple frames |
+| 422 | Invalid fields, invalid target or unsupported syllable |
+| 503 | Verification model unavailable |
+
+</details>
 
 ## Training
 
-### Original recognition model
+<details>
+<summary>Train the original recognizer</summary>
 
-With SERI data in `SERI_Train/` and `SERI_Test/`, run the original training script to produce `mobilenet_multitask_best.pt`. It trains three classification heads and a shared embedding with triplet loss.
+If you already have HGU1 files in `SERI_Train/` and `SERI_Test/`, skip the download step. On Ubuntu or Debian, the following commands install the fonts and extraction tool and download SERI and the auxiliary corpora. Run `setup.sh` in a fresh checkout because it clears existing files in `misc_corpus/`.
 
 ```bash
-# If you need to download SERI and the auxiliary corpora on Ubuntu/Debian
 sudo apt install fonts-nanum p7zip-full
 bash setup.sh
-# Optional synthetic samples for the original training workflow
+```
+
+The original trainer writes `mobilenet_multitask_best.pt`. To inspect samples first, run `.venv/bin/python hgu1_viewer.py ./SERI_Test --out seri_test_export`.
+
+```bash
+# Optional synthetic samples for the original recognition workflow
 PATH="$PWD/.venv/bin:$PATH" bash make_missing_hgu1.sh
 
 .venv/bin/python mobilenet_contrastive_choseong_jung_jong.py
-.venv/bin/python hgu1_viewer.py ./SERI_Test --out seri_test_export
 ```
 
-### Verification model
+</details>
 
-Source data, weights, and detailed reports are stored in the Git-ignored `artifacts/` and `reports/` directories. The [quickstart](specs/001-verify-hangul-match/quickstart.md) covers data acquisition, auditing, training the new model and recognition baseline, and evaluating frozen models.
+<details>
+<summary>Train and evaluate the verifier</summary>
+
+The verification CLI prepares data, trains a model, evaluates frozen checkpoints and measures HTTP latency. Use a fresh output directory for each run.
 
 ```bash
 .venv/bin/python -m hangul_verifier prepare --help
@@ -105,11 +166,18 @@ Source data, weights, and detailed reports are stored in the Git-ignored `artifa
 .venv/bin/python -m hangul_verifier benchmark --help
 ```
 
-## Data and utilities
+Use `train --mode verifier` for a conditional verifier. A successful calibration produces `calibrated.pt` in the training output directory. Set `VERIFIER_CHECKPOINT` to that file to serve it. The `train --mode baseline` comparison bundle has a different format from the original recognizer checkpoint. The server does not automatically convert it.
 
-HGU1 input supports two-byte EUC-KR labels and 8-bit images. Synthetic samples can be generated with `make_missing_hgu1.py gen --chars 가 --fonts FONT.ttf --num 100 --out_dir SYN_OUT`. Syllables that encode to eight bytes are explicitly rejected. Synthetic characters are imported through manifests with provenance and used only for training, never for real-handwriting evaluation. The formal training run used real handwriting only. The comparison baseline bundle is separate from the original training script’s recognition checkpoint.
+</details>
 
-The SERI source data comes from [HangulDB](https://github.com/callee2006/HangulDB), pinned to commit `4307c32e89d971ba55cfac434b2a89b8d1e2e9e7`. The source dataset does not specify a license. Check the distribution terms for each dataset and font.
+<details>
+<summary>Data and utilities</summary>
+
+HGU1 input supports two-byte EUC-KR labels and 8-bit images. Generate synthetic samples with `.venv/bin/python make_missing_hgu1.py gen --chars 가 --fonts FONT.ttf --num 100 --out_dir SYN_OUT`. The generator rejects syllables that encode to eight bytes. The verifier imports synthetic characters through manifests with provenance and restricts them to training. The formal training run used real handwriting only.
+
+The evaluation used [HangulDB (SERI)](https://github.com/callee2006/HangulDB) at commit `4307c32e89d971ba55cfac434b2a89b8d1e2e9e7`. Check the [dataset and font licenses](#license) before redistribution.
+
+</details>
 
 ## License
 
