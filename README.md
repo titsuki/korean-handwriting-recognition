@@ -113,4 +113,16 @@ The SERI source data comes from [HangulDB](https://github.com/callee2006/HangulD
 
 ## License
 
-Repository: Apache License 2.0. Nanum fonts: Open Font License. Existing auxiliary datasets include [APEACH](https://github.com/jason9693/APEACH) (CC BY-SA 4.0) and [QUESTION PAIR](https://github.com/songys/Question_pair) (MIT). These text datasets were not used in the formal handwriting evaluation.
+This repository is licensed under the [Apache License 2.0](LICENSE).
+
+### Third-party corpora
+
+- [HangulDB (SERI)](https://github.com/callee2006/HangulDB) by callee2006 — License not specified.
+- [APEACH corpus](https://github.com/jason9693/APEACH) by jason9693 — CC BY-SA 4.0.
+- [QUESTION PAIR corpus](https://github.com/songys/Question_pair) by songys — MIT License.
+
+The formal handwriting evaluation did not use the APEACH or QUESTION PAIR text corpora.
+
+### Third-party fonts
+
+The [Nanum fonts](https://launchpad.net/ubuntu/jammy/+source/fonts-nanum) are licensed under the Open Font License. They are also available from [naver/nanumfont](https://github.com/naver/nanumfont).
