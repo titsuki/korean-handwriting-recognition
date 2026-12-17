@@ -94,10 +94,12 @@ class HGU1DatasetMulti(Dataset):
         return self.tf(img), torch.tensor([c, j, t], dtype=torch.long), label_full
 
 class MobileNetMultiHead(nn.Module):
-    def __init__(self, num_cho, num_jung, num_jong, emb_dim=128):
+    def __init__(self, num_cho, num_jung, num_jong, emb_dim=128,
+                 weights=models.MobileNet_V3_Small_Weights.IMAGENET1K_V1):
         super().__init__()
-        base = models.mobilenet_v3_small(weights=models.MobileNet_V3_Small_Weights.DEFAULT)
-        base.features[0][0] = nn.Conv2d(1, 16, 3, 2, 1, bias=False)
+        base = models.mobilenet_v3_small(weights=weights)
+        from hangul_verifier.model import grayscale_conv
+        base.features[0][0] = grayscale_conv(base.features[0][0])
         self.features = base.features
         self.avgpool = base.avgpool
         in_feats = base.classifier[0].in_features  # 576
@@ -149,10 +151,13 @@ class BatchHardTripletLoss(nn.Module):
         eye = torch.eye(N, dtype=torch.bool, device=device)
         pos_mask = label_eq & ~eye
         neg_mask = ~label_eq
+        valid = pos_mask.any(1) & neg_mask.any(1)
+        if not valid.any():
+            return emb.sum() * 0.0
         hardest_pos = (dist * pos_mask.float()).masked_fill(~pos_mask, -1).max(1).values
         hardest_neg = dist.masked_fill(~neg_mask, 1e12).min(1).values
         loss = torch.clamp(hardest_pos - hardest_neg + self.margin, min=0.0)
-        return loss.mean()
+        return loss[valid].mean()
 
 def train_one_epoch(model, loader, optim, ce_loss_fn, device,
                     triplet_loss_fn=None, t_weight=0.0):

@@ -15,7 +15,7 @@ python make_missing_hgu1.py scan SERI_Train SERI_Test \
        --save_csv missing.csv --save_json missing.json
 
 # 2) Generate 800 synthetic samples of '녕' and '넵'
-python make_missing_hgu1.py gen 녕넵 \
+python make_missing_hgu1.py gen --chars 녕넵 \
        --fonts /usr/share/fonts/truetype/nanum/NanumGothic.ttf \
                /usr/share/fonts/truetype/nanum/NanumBrush.ttf \
        --num 800 --img_size 64 --out_dir SYN_NYEONG
@@ -24,7 +24,7 @@ python make_missing_hgu1.py gen 녕넵 \
 The generated directory layout will be:
   SYN_NYEONG/
     ├─ train/   *.hgu1          (90 %)
-    └─ test/    *.hgu1          (10 %)
+    └─ test/    *.hgu1          (10 %, synthetic diagnostics only; never real evaluation)
 """
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def list_missing(counter: Counter) -> List[str]:
         except UnicodeEncodeError:
             # Some rare syllables not encodable in EUC-KR, skip
             continue
-        if counter.get(key, 0) == 0:
+        if len(key)==2 and counter.get(key, 0) == 0:
             missing.append(ch)
     return missing
 
@@ -171,26 +171,32 @@ def synthesize_char(char: str, font_paths: List[str], n_samples: int, img_size: 
 # HGU1 write helper
 # -------------------------------------------------------------------------
 
-def write_hgu1(char: str, images: List[Image.Image], out_path: Path):
-    if not images:
-        return
+def two_byte_code(char: str) -> bytes:
     try:
-        char.encode("euc-kr")
-    except UnicodeEncodeError:
-        return
+        encoded=char.encode("euc-kr")
+    except UnicodeEncodeError as error:
+        raise ValueError("HGU1 requires one Hangul syllable with a two-byte EUC-KR code") from error
+    if len(char)!=1 or not HANGUL_BASE<=ord(char)<=HANGUL_LAST or len(encoded)!=2:
+        raise ValueError("HGU1 requires one Hangul syllable with a two-byte EUC-KR code")
+    return encoded
+
+
+def write_hgu1(char: str, images: List[Image.Image], out_path: Path):
+    code_bytes=two_byte_code(char)
+    for image in images:
+        if not 1<=image.width<=255 or not 1<=image.height<=255:
+            raise ValueError("HGU1 dimensions must be between 1 and 255")
+    if not images:
+        return 0
+    out_path=Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    with out_path.open("wb") as f:
+    with out_path.open("xb") as f:
         f.write(b"HGU1    ")
-        code_bytes = char.encode("euc-kr")
-        for img in images:
-            if img.mode != "L":
-                img = img.convert("L")
-        arr = np.array(img)
-        h, w = arr.shape
-        f.write(code_bytes)
-        f.write(bytes([w, h]))  # width, height (1 byte each)
-        f.write(b"\x00\x00")   # reserved 2 bytes
-        f.write(arr.tobytes())
+        for image in images:
+            image=image.convert("L")
+            f.write(code_bytes+bytes([image.width,image.height])+b"\x00\x00")
+            f.write(image.tobytes())
+    return len(images)
 
 # -------------------------------------------------------------------------
 # CLI sub‑commands
@@ -204,16 +210,21 @@ def cmd_scan(args):
     print(f"→ Missing {len(missing)} / {TOTAL_SYL} syllables.")
 
     if args.save_csv:
-        Path(args.save_csv).write_text("\n".join(missing), encoding="utf‑8")
+        Path(args.save_csv).write_text("\n".join(missing), encoding="utf-8")
     if args.save_json:
         import json
-        Path(args.save_json).write_text(json.dumps(missing, ensure_ascii=False, indent=2), encoding="utf‑8")
+        Path(args.save_json).write_text(json.dumps(missing, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def cmd_gen(args):
     chars = list(args.chars)
-    train_ratio = args.train_ratio
+    if not chars:raise ValueError("At least one character is required")
+    if args.num<=0:raise ValueError("Sample count must be positive")
+    if not 1<=args.img_size<=255:raise ValueError("HGU1 dimensions must be between 1 and 255")
+    if not 0<args.train_ratio<=1:raise ValueError("train_ratio must be in (0, 1]")
+    for ch in chars:two_byte_code(ch)
     out_dir = Path(args.out_dir)
+    if out_dir.exists():raise FileExistsError(f"Output exists: {out_dir}")
 
     for ch in chars:
         imgs = synthesize_char(ch, args.fonts, args.num, args.img_size)
@@ -239,9 +250,9 @@ def main():
     p_scan.add_argument("--save_json", default=None, help="Save missing list as JSON")
 
     p_gen = sub.add_parser("gen", help="Generate synthetic glyphs and export HGU1")
-    p_gen.add_argument("--chars", help="String of Hangul syllables to generate e.g. '녕넵'")
+    p_gen.add_argument("--chars", required=True, help="String of Hangul syllables to generate e.g. '녕넵'")
     p_gen.add_argument("--fonts", nargs="+", required=True, help="Path(s) to .ttf/.otf fonts")
-    p_gen.add_argument("--num", type=int, default=400, help="Total samples across all chars")
+    p_gen.add_argument("--num", type=int, default=400, help="Samples per character")
     p_gen.add_argument("--img_size", type=int, default=64, help="Output image size")
     p_gen.add_argument("--train_ratio", type=float, default=0.9, help="Train/test split ratio")
     p_gen.add_argument("--out_dir", default="SYN_OUT", help="Output root directory")
