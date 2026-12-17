@@ -267,7 +267,7 @@ def _benchmark(args):
             raw,expected,mime=payloads[i%len(payloads)]
             start=time.perf_counter()
             try:
-                response=client.post('/check',files={'file':('sample.jpg' if mime=='image/jpeg' else 'sample.png',raw,mime)},data={'expected_char':expected})
+                response=client.post('/verify',files={'file':('sample.jpg' if mime=='image/jpeg' else 'sample.png',raw,mime)},data={'expected_char':expected})
                 response.raise_for_status();result=response.json()
                 if (result['model_version']!=version or result['expected_char']!=expected
                     or result['threshold']!=meta['threshold']

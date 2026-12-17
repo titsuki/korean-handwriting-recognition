@@ -30,8 +30,8 @@ def png():
 def test_expected_reaches_same_model_and_score_boundary_is_inclusive():
     model,bundle=runtime()
     with TestClient(create_app(runtime=(model,bundle))) as client:
-        a=client.post('/check',files={'file':('sample.png',png(),'image/png')},data={'expected_char':'가'})
-        b=client.post('/check',files={'file':('sample.png',png(),'image/png')},data={'expected_char':'나'})
+        a=client.post('/verify',files={'file':('sample.png',png(),'image/png')},data={'expected_char':'가'})
+        b=client.post('/verify',files={'file':('sample.png',png(),'image/png')},data={'expected_char':'나'})
     assert a.status_code==b.status_code==200
     validate_response(a.json(),'CheckResult');validate_response(b.json(),'CheckResult')
     assert a.json()=={'expected_char':'가','correct':True,'score':.5,'threshold':.5,'model_version':'fixture'}

@@ -3,9 +3,9 @@
 
 利用者は切り出した手書き1文字と期待文字を渡し、その文字として一致するかを確認する。全対応音節に共通の1モデルへ画像と期待文字を直接入力する。何の文字かの自由認識、筆順や美しさの採点は提供範囲外。E00002 (README.md)、E00022 (hangul_verifier/model.py)
 
-成功応答はexpected_char/correct/score/threshold/model_version。scoreは有限の0〜1で、correctはscore>=thresholdと一致する。NFC同値の合成済み・分解表現は同じ音節となる。/checkのfile・expected_char・correctは従来利用を維持するが、partsは削除。E00016 (hangul_verifier/api.py)、E00002 (README.md)
+/verifyの成功応答はexpected_char/correct/score/threshold/model_version。scoreは有限の0〜1で、correctはscore>=thresholdと一致する。NFC同値の合成済み・分解表現は同じ音節となる。従来の/checkは画像のみで認識してから期待文字と比較し、partsとcorrectを返す。E00016 (hangul_verifier/api.py)、E00002 (README.md)
 
-入力不備・未対応・機能利用不可は通常の不一致と区別し、errorのcode/message/fieldだけを返す。破損400、上限413、形式415、文字やフィールド不備422、モデル利用不可503。対応一覧・入力上限・共通threshold・version・quality_status・report_idを/metadataで確認できる。E00016 (hangul_verifier/api.py)
+/verifyの入力不備・未対応・機能利用不可は通常の不一致と区別し、errorのcode/message/fieldだけを返す。破損400、上限413、形式415、文字やフィールド不備422、モデル利用不可503。対応一覧・入力上限・共通threshold・version・quality_status・report_idを/metadataで確認できる。E00016 (hangul_verifier/api.py)
 
 保存した判定一式に必要な設定や重みが不足・不整合なら利用不可。診断用や未調整モデル、旧認識器をAPIの代替として読み込まない。評価情報のない調整済みモデルはnot_evaluatedであり、readyと合格は同義でない。E00017 (hangul_verifier/artifacts.py)
 

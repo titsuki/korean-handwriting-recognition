@@ -5,7 +5,7 @@
 
 CLIはprepare/train/evaluate/benchmarkの4操作。入出力不良は終了1、引数不良は2、品質・件数未達は3を返す。E00015 (hangul_verifier/__main__.py)
 
-FastAPIはlifespanでCPUモデルを1回読み、/checkでmultipartのfileとexpected_charを受け付ける。NFC後の音節と対応集合を確認し、有限スコアと共通thresholdを比較する。/metadataはreadyとquality_statusを別に返す。本文6MiB・画像5MiB、PNG/JPEG、各辺2048まで。エラー時に合否を返さない。E00016 (hangul_verifier/api.py)
+FastAPIはlifespanで認識モデルと照合モデルを独立に読み込む。/checkは従来の認識、/verifyは期待文字をモデルにも入力する照合で、どちらもmultipartのfileとexpected_charを受け付ける。/verifyではNFC後の音節と対応集合を確認し、有限スコアと共通thresholdを比較する。/metadataはreadyとquality_statusを別に返す。本文6MiB・画像5MiB、PNG/JPEG、各辺2048まで。エラー時に合否を返さない。E00016 (hangul_verifier/api.py)
 
 判定bundleはstate_dictと基本型metadataをまとめ、構造・成分順・対応文字・前処理・threshold・由来digestを検査する。評価情報は合否の集計と照合し、statusだけの合格宣言を受け付けない。weights-only/strictでCPU復元する。E00017 (hangul_verifier/artifacts.py)
 

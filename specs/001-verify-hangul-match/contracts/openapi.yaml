@@ -1,0 +1,313 @@
+openapi: 3.1.0
+info:
+  title: Hangul Recognition and Verification
+  version: 1.0.0
+  description: >-
+    手書き1文字の画像を認識し、部位別に正誤を返す。期待文字を入力とした照合も別のモデルで提供する。
+    例のスコア・しきい値は説明用であり実測結果ではない。
+servers:
+  - url: http://127.0.0.1:8000
+paths:
+  /check:
+    post:
+      operationId: checkHangul
+      summary: 画像から認識した初声・中声・終声を期待文字の各部位と比較する
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, expected_char]
+              properties:
+                file: {type: string, format: binary}
+                expected_char: {type: string, examples: [가]}
+      responses:
+        '200':
+          description: 初声・中声・終声の順で部位別の結果と全体の合否を返す。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecognitionResult'
+        '400':
+          description: 画像を読み込めない。
+        '422':
+          description: 必須項目の不足または期待文字の不備。
+        '503':
+          description: 認識モデルを利用できない。
+  /verify:
+    post:
+      operationId: verifyHangul
+      summary: 手書き画像が期待する文字と一致するか確認する
+      description: >-
+        fileとexpected_charを各1つ指定する。重複・欠落・未定義フィールドは422。
+        expected_charはNFC後にU+AC00〜U+D7A3の1文字であること。空白は削除しない。
+        同値な合成済み表現と分解表現は同じモデル入力になる。
+        画像は切り出し済み1文字の単一フレームPNG/JPEGとする。
+        ファイル5MiB、HTTP本文全体6MiB、各辺1〜2048、総画素4194304以下。
+        MIMEやContent-Lengthの申告だけで形式・サイズを信頼しない。
+        白紙は通常の不一致。破損・未対応・利用不可は合否を持たないエラー。
+        複数の不備がある要求では、どのエラーが先に返るかは保証しない。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file, expected_char]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: PNG/JPEGの画像ファイル。5MiB以下。
+                expected_char:
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                  description: 正規化前の上限64文字。NFC後は完成音節1文字に限定。
+                  examples: [가, 가]
+      responses:
+        '200':
+          description: 照合が完了。一致と不一致はどちらも200。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckResult'
+              example:
+                expected_char: 가
+                correct: true
+                score: 0.93
+                threshold: 0.72
+                model_version: hv1-example
+        '400':
+          description: invalid_image、または解析不能な要求のinvalid_request。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+        '413':
+          description: 本文・ファイル・寸法・画素数の上限を超えるinput_too_large。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+        '415':
+          description: 非対応形式・複数フレームのunsupported_image_format。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+        '422':
+          description: >-
+            欠落・重複・未定義フィールドのinvalid_request、
+            文字表現のinvalid_expected_char、または有効な音節だが未対応のunsupported_character。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResult'
+              example:
+                error:
+                  code: invalid_expected_char
+                  message: 期待する文字にはハングルの完成音節1文字を指定してください。
+                  field: expected_char
+        '503':
+          $ref: '#/components/responses/ModelUnavailable'
+  /metadata:
+    get:
+      operationId: getVerificationMetadata
+      summary: 対応文字と判定条件を確認する
+      description: >-
+        モデルを利用できる状態と品質目標達成は別である。
+        ready=trueでもquality_statusがnot_evaluatedまたはfailedなら品質確認済みではない。
+        report_idは提供者が保存済み評価報告を照合するための識別子。
+      responses:
+        '200':
+          description: 調整済み判定一式を利用できる。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Metadata'
+        '503':
+          $ref: '#/components/responses/ModelUnavailable'
+components:
+  responses:
+    ModelUnavailable:
+      description: >-
+        モデル未配置、不正・非対応bundle、未調整、または推論不能。
+        コードはmodel_unavailable。旧方式やランダム重みへフォールバックしない。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResult'
+          example:
+            error:
+              code: model_unavailable
+              message: 照合モデルを利用できません。
+              field: null
+  schemas:
+    RecognitionResult:
+      type: object
+      additionalProperties: false
+      required: [parts, correct]
+      properties:
+        correct: {type: boolean}
+        parts:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required: [name, expected_part, correct]
+            properties:
+              name: {type: string, enum: [초성, 중성, 종성]}
+              expected_part: {type: string, maxLength: 1}
+              correct: {type: boolean}
+    CheckResult:
+      type: object
+      additionalProperties: false
+      required: [expected_char, correct, score, threshold, model_version]
+      properties:
+        expected_char:
+          type: string
+          minLength: 1
+          maxLength: 1
+          pattern: '^[가-힣]$'
+          description: NFC正規化後の期待文字。
+        correct:
+          type: boolean
+          description: 丸め前のscore >= thresholdと必ず等しい。
+        score:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: 有限の一致スコア。校正済みの正解確率ではない。
+        threshold:
+          type: number
+          minimum: 0
+          maximum: 1
+          description: validationだけで決定した全対応文字共通の有限なしきい値。
+        model_version:
+          type: string
+          minLength: 1
+          description: 重み・対応範囲・入力処理・しきい値を識別する判定バージョン。
+    ErrorResult:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, field]
+          properties:
+            code:
+              type: string
+              enum:
+                - invalid_request
+                - invalid_image
+                - input_too_large
+                - unsupported_image_format
+                - invalid_expected_char
+                - unsupported_character
+                - model_unavailable
+            message:
+              type: string
+              minLength: 1
+              description: 利用者が原因や修正方法を理解できる説明。内部パス等は含めない。
+            field:
+              type: [string, 'null']
+              enum: [file, expected_char, null]
+    Metadata:
+      type: object
+      additionalProperties: false
+      allOf:
+        - if:
+            properties:
+              quality_status:
+                const: not_evaluated
+            required: [quality_status]
+          then:
+            properties:
+              report_id:
+                type: 'null'
+          else:
+            properties:
+              report_id:
+                type: string
+                minLength: 1
+      required:
+        - ready
+        - model_version
+        - supported_characters
+        - threshold
+        - preprocessing_version
+        - score_semantics
+        - image_limits
+        - quality_status
+        - report_id
+      properties:
+        ready:
+          type: boolean
+          const: true
+        model_version:
+          type: string
+          minLength: 1
+        supported_characters:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          description: Unicode順。構成成分が既知でも未対応音節は含めない。
+          items:
+            type: string
+            pattern: '^[가-힣]$'
+            minLength: 1
+            maxLength: 1
+        threshold:
+          type: number
+          minimum: 0
+          maximum: 1
+        preprocessing_version:
+          type: string
+          minLength: 1
+        score_semantics:
+          type: string
+          const: similarity_not_probability
+        image_limits:
+          $ref: '#/components/schemas/ImageLimits'
+        quality_status:
+          type: string
+          enum: [not_evaluated, passed, failed]
+          description: 対応する最終精度・機能受入報告の状態。時間目標は別途benchmarkで検証。
+        report_id:
+          type: [string, 'null']
+          description: 最終評価未実施ならnull。それ以外は保存済み評価報告のID。
+    ImageLimits:
+      type: object
+      additionalProperties: false
+      required: [formats, max_file_bytes, max_request_bytes, max_width, max_height, max_pixels, single_frame]
+      properties:
+        formats:
+          type: array
+          const: [PNG, JPEG]
+          items:
+            type: string
+        max_file_bytes:
+          type: integer
+          const: 5242880
+        max_request_bytes:
+          type: integer
+          const: 6291456
+        max_width:
+          type: integer
+          const: 2048
+        max_height:
+          type: integer
+          const: 2048
+        max_pixels:
+          type: integer
+          const: 4194304
+        single_frame:
+          type: boolean
+          const: true
