@@ -6,6 +6,8 @@ misc_corpus
 missing_hangul
 __pycache__
 *.pt
+*.mlmodel
+HangulMobile.bin
 *.csv
 *.json
 /artifacts/

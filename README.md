@@ -30,7 +30,7 @@ Near misses differ from the correct syllable in one component. The fixed check r
 
 ## Get started
 
-[Try the demo](#try-the-demo) · [Training](#training) · [OpenAPI reference](specs/001-verify-hangul-match/contracts/openapi.yaml)
+[Try the demo](#try-the-demo) · [Training](#training) · [Core ML export](#core-ml-export) · [OpenAPI reference](specs/001-verify-hangul-match/contracts/openapi.yaml)
 
 <details>
 <summary>Install dependencies and run the API</summary>
@@ -178,6 +178,31 @@ HGU1 input supports two-byte EUC-KR labels and 8-bit images. Generate synthetic 
 The evaluation used [HangulDB (SERI)](https://github.com/callee2006/HangulDB) at commit `4307c32e89d971ba55cfac434b2a89b8d1e2e9e7`. Check the [dataset and font licenses](#license) before redistribution.
 
 </details>
+
+## Core ML export
+
+To build the main recognizer for ChocoPada on iPad, use the `baseline.pt` bundle from `train --mode baseline`. It contains the weights, Unicode component order and supported syllables. The conditional verifier and the original `mobilenet_multitask_best.pt` checkpoint use different formats.
+
+Install the optional exporter in the environment from [Get started](#get-started). Point `--baseline` to your trained bundle and choose a new output directory.
+
+```bash
+uv pip install --python .venv/bin/python -r requirements-coreml.txt
+.venv/bin/python -m hangul_verifier export-coreml \
+  --baseline artifacts/baseline-seed42/baseline.pt \
+  --out artifacts/coreml
+```
+
+| Output | Use |
+| --- | --- |
+| `HangulMobile.mlmodel` | Open the single-file model in Xcode. |
+| `HangulMobile.bin` | The same model bytes packaged as data for Swift Playgrounds. |
+| `Labels.json` | Component labels, supported syllables and the source model version. |
+
+Update `HangulMobile.bin` and `Labels.json` together in `ChocoPada.swiftpm/Resources/`. Keep the existing `HangulAux.bin`. The app uses that separate model for components absent from the supported syllables.
+
+The input `ink` is a Float32 array of shape `[1, 64, 64]`. The app trims the drawing, resamples ink coverage to 64×64 and supplies `1 - 2 * coverage` (white = +1, ink = −1). Take the argmax of each Float32 output in Unicode order, with `initial` (19), `vowel` (21) and `finalSound` (28, index 0 for no final consonant).
+
+Export works on Linux. Warnings about missing `libcoremlpython` concern the Apple inference runtime. Run `.venv/bin/python -m pytest -q tests/test_coreml_export.py` with the optional dependency installed to compare the serialized layers with PyTorch.
 
 ## License
 

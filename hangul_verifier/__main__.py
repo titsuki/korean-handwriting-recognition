@@ -1,4 +1,4 @@
-"""Reproducible prepare/train/evaluate/benchmark commands."""
+"""Dataset, training, export and evaluation commands."""
 import argparse
 import json
 from pathlib import Path
@@ -28,6 +28,9 @@ def parser():
     train.add_argument('--initialization',choices=['imagenet','random'],default='imagenet')
     train.add_argument('--device',choices=['cpu','cuda','auto'],default='auto')
     train.add_argument('--out',required=True,type=Path)
+    export=subs.add_parser('export-coreml',help='Export the recognition baseline for ChocoPada on iPad')
+    export.add_argument('--baseline',required=True,type=Path,help='baseline.pt from train --mode baseline')
+    export.add_argument('--out',required=True,type=Path,help='New directory for the model and labels')
     evaluation=subs.add_parser('evaluate',help='Evaluate immutable models on the fixed final set')
     evaluation.add_argument('--verifier',required=True,type=Path)
     evaluation.add_argument('--baseline',required=True,type=Path)
@@ -61,6 +64,9 @@ def main(argv=None):
         elif args.command=='train':
             from .training import train
             summary=train(args)
+        elif args.command=='export-coreml':
+            from .coreml import export_coreml
+            summary=export_coreml(args.baseline,args.out)
         elif args.command=='evaluate':
             from .evaluation import evaluate
             summary=evaluate(args)
